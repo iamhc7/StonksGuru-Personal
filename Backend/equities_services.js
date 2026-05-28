@@ -1,4 +1,4 @@
-const pool = require("./db");
+const pool = require("./Backend/db");
 const axios = require("axios");
 require('dotenv').config();
 
