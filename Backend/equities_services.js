@@ -87,7 +87,7 @@ async function sync_historical_data(symbol) {
         
         // 1. Call Alpha Vantage Time Series Daily endpoint.
         const url = `https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=${symbol}&apikey=${process.env.API_KEY}`;
-        console.log(`📡 Fetching 100-day historical time series for: ${symbol}`);
+        console.log(`Fetching 100-day historical time series for: ${symbol}`);
         const response = await axios.get(url);
 
         const timeSeries = response.data["Time Series (Daily)"];

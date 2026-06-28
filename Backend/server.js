@@ -104,14 +104,11 @@ app.get('/test-timeline/:symbol', async (req, res) => {
         if (timeline.length === 0) {
             return res.status(404).json({ error: `No historical cache found for ticker ${symbol}. Run a sync first.` });
         }
-        
-        // Show the last 5 days of data so we can see fully computed indicator metrics.
-        const sampleOutput = timeline.slice(-5);
-        
+       
         res.json({
             ticker: symbol,
             total_historical_bars: timeline.length,
-            latest_sample_analysis: sampleOutput
+            timeline: timeline
         });
         
     } catch (err) {
@@ -171,3 +168,114 @@ app.get('/ticker-metrics/:symbol', async (req, res) => {
     }
 });
 
+// Route to loop through all tracked directory equities and populates missing history bars which is
+// triggered automatically by the Supabase Cloud Cron scheduler at midnight.
+app.post('/admin/sync-vault', async (req, res) => {
+    // 1. Security Safeguard: Verify the request is authentic.
+    const adminToken = req.headers['x-cron-auth'];
+    if (adminToken !== 'VaultSecureSyncSystem2026') {
+        return res.status(401).json({ error: "Access Denied: Invalid cron signature." });
+    }
+
+    try {
+        // 2. Extract the live list of symbols we need to keep updated.
+        const trackedStocks = await equitiesServices.get_tracked_equities();
+        
+        if (trackedStocks.length === 0) {
+            return res.json({ status: "Sync complete: Directory watchlist is empty." });
+        }
+
+        console.log(`Scheduled Cron Activated: Syncing ${trackedStocks.length} assets...`);
+
+        // 3. Process each asset sequentially.
+        // Note: To respect Alpha Vantage free-tier constraints (5 requests/min),
+        // we process these on a controlled execution pattern.
+        for (const stock of trackedStocks) {
+            console.log(`Background processing history for: ${stock.symbol}`);
+            await equitiesServices.sync_historical_data(stock.symbol);
+            
+            // Artificial 15-second cooling delay inside the background daemon thread 
+            // to safely insulate your development key from rate limit blocks.
+            await new Promise(resolve => setTimeout(resolve, 15000));
+        }
+
+        console.log("Cron background data alignment complete!");
+        return res.json({ status: "Success", processed: trackedStocks.length });
+
+    } catch (err) {
+        console.error("Scheduled cron worker thread crashed:", err.message);
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+// Route to read the user's current portfolio state.
+app.get('/portfolio', async (req, res) => {
+    try {
+        const portfolioId = 1;
+
+        // 1. Read cash balance.
+        const portfolioResult = await pool.query(
+            'SELECT cash_balance FROM portfolios WHERE id = $1',
+            [portfolioId]
+        );
+        if (portfolioResult.rows.length === 0) {
+            return res.status(404).json({
+                error: 'Portfolio row not found. Run the seed SQL in BACKEND_PATCHES.md.'
+            });
+        }
+        const cash = parseFloat(portfolioResult.rows[0].cash_balance);
+
+        // 2. Read holdings joined with current price from the equities table.
+        const holdingsResult = await pool.query(`
+            SELECT h.symbol,
+                   h.quantity,
+                   h.average_price,
+                   e.current_price
+            FROM holdings h
+            LEFT JOIN equities e ON h.symbol = e.symbol
+            WHERE h.portfolio_id = $1
+            ORDER BY h.symbol ASC
+        `, [portfolioId]);
+
+        const holdings = holdingsResult.rows.map(h => {
+            const shares = parseInt(h.quantity);
+            const currentPrice = parseFloat(h.current_price || h.average_price || 0);
+            return {
+                symbol: h.symbol,
+                shares: shares,
+                average_price: parseFloat(h.average_price),
+                current_price: currentPrice,
+                total_value: parseFloat((shares * currentPrice).toFixed(2))
+            };
+        });
+
+        const holdingsValue = holdings.reduce((sum, h) => sum + h.total_value, 0);
+
+        res.json({
+            portfolio_id: portfolioId,
+            cash: parseFloat(cash.toFixed(2)),
+            holdings: holdings,
+            total_value: parseFloat((cash + holdingsValue).toFixed(2))
+        });
+
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Route to populate the historical cache for a given ticker.
+// Call this once per ticker before using the chart or backtest.
+app.get('/sync/:symbol', async (req, res) => {
+    try {
+        const symbol = req.params.symbol.toUpperCase();
+        const ok = await equitiesServices.sync_historical_data(symbol);
+        if (!ok) {
+            return res.status(502).json({
+                error: `Failed to sync ${symbol}. Check Alpha Vantage rate limit (free tier = 25/day).`
+            });
+        }
+        res.json({ status: 'synced', symbol });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});

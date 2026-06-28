@@ -47,6 +47,10 @@ async function buy_stock(symbol, quantity, currentPrice) {
                 average_price = ((holdings.average_price * holdings.quantity) + ($4 * $3)) / (holdings.quantity + $3),
                 quantity = holdings.quantity + $3
         `, [portfolioId, symbol, quantity, currentPrice]);
+        // Update the equity's current_price snapshot so the dashboard reflects real-time value.
+        await client.query(`
+            UPDATE equities SET current_price = $1, updated_at = NOW() WHERE symbol = $2
+        `, [currentPrice, symbol]);
 
         // 4. CREATE: Log a permanent audit row inside the transactions ledger.
         await client.query(`
@@ -122,7 +126,7 @@ async function sell_stock(symbol, quantityToSell, currentPrice) {
                 DELETE FROM holdings 
                 WHERE portfolio_id = $1 AND symbol = $2
             `, [portfolioId, symbol]);
-            console.log(`🧼 Liquidated 100% of ${symbol}. Row removed from holdings.`);
+            console.log(`Liquidated 100% of ${symbol}. Row removed from holdings.`);
         } else {
             // If they are only selling a partial amount, reduce the quantity count.
             // Note: We leave the original average_price alone because selling doesn't change what you paid for the remaining shares.
@@ -132,6 +136,10 @@ async function sell_stock(symbol, quantityToSell, currentPrice) {
                 WHERE portfolio_id = $2 AND symbol = $3
             `, [quantityToSell, portfolioId, symbol]);
         }
+        // Update the equity's current_price snapshot so the dashboard reflects real-time value.
+        await client.query(`
+            UPDATE equities SET current_price = $1, updated_at = NOW() WHERE symbol = $2
+        `, [currentPrice, symbol]);
 
         // 4. CREATE: Log a permanent audit record inside the transactions ledger.
         await client.query(`
