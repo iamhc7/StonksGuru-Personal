@@ -1,7 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const pool = require("./db");
-const {get_Count,create_table,fetch_price,update_price} = require('../equities_services');
+const {get_Count,create_table,fetch_price,update_price} = require('./equities_services');
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
