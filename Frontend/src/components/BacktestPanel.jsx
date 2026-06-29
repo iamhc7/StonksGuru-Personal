@@ -98,8 +98,8 @@ useEffect(() => {
       });
     } else {
       setWarning(
-        `Couldn't load chart timeline: ${timelineSettled.reason?.message || 'unknown error'}. The chart needs historical data in daily_market_data — your friend may need to run sync_historical_data for ${symbol}.`
-      );
+  `Historical market data is currently unavailable for ${symbol}. Please try another stock ticker.`
+);
     }
 
     if (backtestSettled.status === 'fulfilled') {
