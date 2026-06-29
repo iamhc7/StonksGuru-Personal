@@ -279,3 +279,16 @@ app.get('/sync/:symbol', async (req, res) => {
         res.status(500).json({ error: err.message });
     }
 });
+
+// Route which rovides frontend UI components with the 
+// live collection of tracking assets currently registered in the database cache.
+app.get('/api/equities', async (req, res) => {
+    try {
+        const activeWatchlist = await equitiesServices.get_tracked_equities();
+        // Return the clean database rows directly to the caller
+        return res.json(activeWatchlist);
+    } catch (err) {
+        console.error("Failed to serve frontend directory lookup:", err.message);
+        return res.status(500).json({ error: err.message });
+    }
+});

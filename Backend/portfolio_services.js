@@ -18,6 +18,12 @@ async function buy_stock(symbol, quantity, currentPrice) {
     try {
         // Start SQL Transaction.
         await client.query('BEGIN');
+        // Ensure the asset exists in the parent equities table firs
+        await pool.query(`
+            INSERT INTO equities (symbol, company_name, current_price, last_updated, updated_at)
+            VALUES ($1, $2, 0.00, NOW(), NOW())
+            ON CONFLICT (symbol) DO NOTHING
+        `, [symbol, `${symbol} Corporation`]);
 
         // 1. READ: Check the user's current cash balance.
         const balanceResult = await client.query(

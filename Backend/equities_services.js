@@ -96,6 +96,9 @@ async function sync_historical_data(symbol) {
         // 2. Loop through every date returned by the API.
         const dates = Object.keys(timeSeries); // Array of date strings like '2026-06-25'.
         
+        const latestDate = dates[0]; // Captures the most recent trading day (e.g., today's or yesterday's close)
+        const latestClosePrice = parseFloat(timeSeries[latestDate]["4. close"]);
+
         for (let date of dates) {
             const data = timeSeries[date];
             
@@ -113,8 +116,13 @@ async function sync_historical_data(symbol) {
                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                 ON CONFLICT (symbol, price_date) DO NOTHING
             `, [symbol, date, open, high, low, close, volume]);
-        }
 
+            await pool.query(`
+                UPDATE equities 
+                SET current_price = $1, updated_at = NOW(), last_updated = NOW() 
+                WHERE symbol = $2
+            `, [latestClosePrice, symbol]);
+        }
         console.log(`Successfully cached historical rows for: ${symbol}`);
         return true;
     } catch (err) {
