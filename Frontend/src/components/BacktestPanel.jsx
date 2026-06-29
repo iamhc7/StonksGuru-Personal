@@ -1,16 +1,11 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { LineChart as LineChartIcon, Play, ListOrdered } from 'lucide-react';
 import { api } from '../api.js';
 import { fmtMoney, fmtPct, fmtNum, parsePctString, unwrapArray } from '../utils.js';
 import HistoricalChart from './HistoricalChart.jsx';
 
-// Friend's /init seeds these three tickers in the equities table.
-const TICKER_OPTIONS = ['AAPL', 'TSLA', 'NVDA'];
 
 // Normalize timeline response.
-// Friend's endpoint currently returns { ticker, total_historical_bars, latest_sample_analysis: [...5 days] }
-// Once he fixes the endpoint to return the full timeline (see BACKEND_PATCHES.md),
-// the field may be named `timeline` instead. unwrapArray handles both.
 function normalizeTimeline(raw) {
   const arr = unwrapArray(raw);
   return arr.map((row) => ({
@@ -21,7 +16,7 @@ function normalizeTimeline(raw) {
   }));
 }
 
-// Normalize backtest response — matches friend's strategy_services.js exactly.
+// Normalize backtest response
 function normalizeBacktest(raw) {
   if (!raw) return null;
   return {
@@ -47,12 +42,37 @@ function normalizeBacktest(raw) {
 
 export default function BacktestPanel() {
   const [symbol, setSymbol] = useState('AAPL');
+  const [tickerOptions, setTickerOptions] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [warning, setWarning] = useState('');
   const [timeline, setTimeline] = useState([]);
   const [timelineMeta, setTimelineMeta] = useState(null);
   const [result, setResult] = useState(null);
+
+
+useEffect(() => {
+    async function loadLiveTickers() {
+      try {
+        // Hits your backend route that runs: SELECT symbol FROM equities
+        const data = await api.getTrackedEquities(); 
+        
+        if (data && data.length > 0) {
+          // If the API returns an array of objects like [{ symbol: 'AAPL' }, ...]
+          const symbolsOnly = data.map(item => typeof item === 'object' ? item.symbol : item);
+          setTickerOptions(symbolsOnly);
+          setSymbol(symbolsOnly[0]); // Default the selector to the first active database item
+        } else {
+          // Safe fallback if the table is completely empty
+          setTickerOptions(['AAPL', 'TSLA', 'NVDA']);
+        }
+      } catch (err) {
+        console.error("Failed to pull live tickers from database:", err);
+        setTickerOptions(['AAPL', 'TSLA', 'NVDA']); // Hardcoded resilience safety net
+      }
+    }
+    loadLiveTickers();
+  }, []);
 
   async function run() {
     setLoading(true);
@@ -117,7 +137,7 @@ export default function BacktestPanel() {
             onChange={(e) => setSymbol(e.target.value)}
             className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white outline-none focus:border-emerald-500"
           >
-            {TICKER_OPTIONS.map((t) => (
+            {tickerOptions.map((t) => (
               <option key={t} value={t}>
                 {t}
               </option>
@@ -136,12 +156,12 @@ export default function BacktestPanel() {
 
       {error && (
         <p className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
-          ⚠ {error}
+         {error}
         </p>
       )}
       {warning && (
         <p className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-300">
-          ⚠ {warning}
+         {warning}
         </p>
       )}
 
@@ -167,8 +187,6 @@ export default function BacktestPanel() {
         <>
           {timelineMeta && timelineMeta.totalBars > timeline.length && (
             <p className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
-              ℹ Backend has {timelineMeta.totalBars} days of data but only returned {timeline.length} for the chart.
-              Ask your friend to fix <code>/test-timeline</code> to return the full array (see BACKEND_PATCHES.md).
             </p>
           )}
           <div className="mt-6 rounded-xl border border-slate-800 bg-slate-950/60 p-4">

@@ -22,7 +22,7 @@ async function request(path, options = {}) {
   return data;
 }
 
-// ---------- Endpoints (match friend's backend spec) ----------
+// ---------- Endpoints (match backend spec) ----------
 
 export const api = {
   // System init
@@ -34,10 +34,9 @@ export const api = {
   sell: (symbol, quantity) =>
     request(`/trade/sell/${encodeURIComponent(symbol)}/${quantity}`),
 
-  // Portfolio — friend's spec mentions "portfolio routes" but didn't list a
-  // specific GET endpoint. Trying common patterns; if your friend's route is
-  // different, change this line.
   getPortfolio: () => request('/portfolio'),
+
+  getTrackedEquities: () => request('/api/equities'),
 
   // Historical timeline with SMA20/SMA50
   timeline: (symbol) => request(`/test-timeline/${encodeURIComponent(symbol)}`),
