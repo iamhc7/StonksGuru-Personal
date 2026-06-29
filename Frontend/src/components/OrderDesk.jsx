@@ -47,9 +47,7 @@ export default function OrderDesk({ onTradeSuccess }) {
           ? await api.buy(sym, quantity)
           : await api.sell(sym, quantity);
 
-      // Friend's response shape:
-      //   { success: true, message: "...", totalCost: 371.00 } for buy
-      //   { success: true, message: "...", totalCredit: 392.20 } for sell
+      
       const amount = res?.totalCost ?? res?.totalCredit;
       const detail =
         amount != null ? ` (${fmtMoney(amount)})` : '';
@@ -62,8 +60,7 @@ export default function OrderDesk({ onTradeSuccess }) {
       });
       if (onTradeSuccess) onTradeSuccess();
     } catch (err) {
-      // Friend returns { success: false, error: "Insufficient funds..." } with HTTP 400
-      // api.js converts this into a thrown Error with err.message = the error string.
+      
       setModal({
         open: true,
         kind: 'error',
