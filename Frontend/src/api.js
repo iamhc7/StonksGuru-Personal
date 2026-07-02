@@ -36,7 +36,7 @@ export const api = {
 
   getPortfolio: () => request('/portfolio'),
 
-  getTrackedEquities: () => request('/api/equities'),
+  getTrackedEquities: () => request('/equities'),
 
   // Historical timeline with SMA20/SMA50
   timeline: (symbol) => request(`/test-timeline/${encodeURIComponent(symbol)}`),
