@@ -282,7 +282,7 @@ app.get('/sync/:symbol', async (req, res) => {
 
 // Route which rovides frontend UI components with the 
 // live collection of tracking assets currently registered in the database cache.
-app.get('/api/equities', async (req, res) => {
+app.get('/equities', async (req, res) => {
     try {
         const activeWatchlist = await equitiesServices.get_tracked_equities();
         // Return the clean database rows directly to the caller
