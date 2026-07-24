@@ -1,3 +1,5 @@
+import { supabase } from './supabaseClient.js'
+
 // Centralized API helper.
 // All requests go through Vite's proxy: /api/* -> http://localhost:3000/*
 // (see vite.config.js). When deploying, override with VITE_API_URL env var.
@@ -5,7 +7,21 @@
 const BASE = import.meta.env.VITE_API_URL || '/api';
 
 async function request(path, options = {}) {
-  const res = await fetch(`${BASE}${path}`, options);
+  const {
+    data: { session },
+  } = await supabase.auth.getSession()
+
+  const headers = new Headers(options.headers || {})
+
+  if (session?.access_token) {
+    headers.set('Authorization', `Bearer ${session.access_token}`)
+  }
+
+  const res = await fetch(`${BASE}${path}`, {
+    ...options,
+    headers,
+  })
+
   let data;
   try {
     data = await res.json();

@@ -8,9 +8,8 @@ const pool = require('./db');
  * @param {number} currentPrice - Current market price per share.
  * @returns {Promise<object>} Outcome object indicating success or failure status.
  */
-async function buy_stock(symbol, quantity, currentPrice) {
+async function buy_stock(portfolioId, symbol, quantity, currentPrice) {
     const totalCost = quantity * currentPrice;
-    const portfolioId = 1; // Defaulting to your primary user profile.
 
     // Get a dedicated client from the pool to run a secure multi-step transaction.
     const client = await pool.connect();
@@ -19,7 +18,7 @@ async function buy_stock(symbol, quantity, currentPrice) {
         // Start SQL Transaction.
         await client.query('BEGIN');
         // Ensure the asset exists in the parent equities table firs
-        await pool.query(`
+        await client.query(`
             INSERT INTO equities (symbol, company_name, current_price, last_updated, updated_at)
             VALUES ($1, $2, 0.00, NOW(), NOW())
             ON CONFLICT (symbol) DO NOTHING
@@ -90,9 +89,8 @@ async function buy_stock(symbol, quantity, currentPrice) {
  * @param {number} currentPrice - Current market price per share.
  * @returns {Promise<object>} Outcome object indicating success or failure status.
  */
-async function sell_stock(symbol, quantityToSell, currentPrice) {
+async function sell_stock(portfolioId, symbol, quantityToSell, currentPrice) {
     const totalCredit = quantityToSell * currentPrice;
-    const portfolioId = 1; // Default primary portfolio row.
 
     const client = await pool.connect();
 

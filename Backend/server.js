@@ -4,12 +4,25 @@ const pool = require('./db');
 const equitiesServices = require('./equities_services');
 const portfolioServices = require('./portfolio_services');
 const strategyServices = require('./strategy_services');
+const { requireAuth } = require('./auth');
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
 
+
+async function getOrCreatePortfolioId(userId) {
+    const result = await pool.query(`
+        INSERT INTO portfolios (user_id, cash_balance, updated_at)
+        VALUES ($1, 100000.00, NOW())
+        ON CONFLICT (user_id) WHERE user_id IS NOT NULL
+        DO UPDATE SET user_id = EXCLUDED.user_id
+        RETURNING id
+    `, [userId]);
+
+    return result.rows[0].id;
+}
 
 const PORT = process.env.PORT || 3000;
 
@@ -33,7 +46,7 @@ app.get('/backtest/:symbol', async (req, res) => {
 });
 
 // Route to purchase a particular stock requested.
-app.get('/trade/buy/:symbol/:quantity', async (req, res) => {
+app.get('/trade/buy/:symbol/:quantity', requireAuth, async (req, res) => {
     try {
         const symbol = req.params.symbol.toUpperCase();
         const quantity = parseInt(req.params.quantity);
@@ -50,7 +63,13 @@ app.get('/trade/buy/:symbol/:quantity', async (req, res) => {
         }
 
         // 2. Link to Portfolio Engine: Execute the automated purchase transaction.
-        const tradeResult = await portfolioServices.buy_stock(symbol, quantity, price);
+        const portfolioId = await getOrCreatePortfolioId(req.user.id);
+        const tradeResult = await portfolioServices.buy_stock(
+            portfolioId,
+            symbol,
+            quantity,
+            price
+        );
 
         if (!tradeResult.success) {
             return res.status(400).json(tradeResult);
@@ -64,7 +83,7 @@ app.get('/trade/buy/:symbol/:quantity', async (req, res) => {
 });
 
 // Route to simulate selling a stock via URL parameters.
-app.get('/trade/sell/:symbol/:quantity', async (req, res) => {
+app.get('/trade/sell/:symbol/:quantity', requireAuth, async (req, res) => {
     try {
         const symbol = req.params.symbol.toUpperCase();
         const quantity = parseInt(req.params.quantity);
@@ -80,7 +99,13 @@ app.get('/trade/sell/:symbol/:quantity', async (req, res) => {
         }
 
         // 2. Execute the automated sale transaction.
-        const tradeResult = await portfolioServices.sell_stock(symbol, quantity, price);
+        const portfolioId = await getOrCreatePortfolioId(req.user.id);
+        const tradeResult = await portfolioServices.sell_stock(
+            portfolioId,
+            symbol,
+            quantity,
+            price
+        );
 
         if (!tradeResult.success) {
             return res.status(400).json(tradeResult);
@@ -211,9 +236,9 @@ app.post('/admin/sync-vault', async (req, res) => {
 });
 
 // Route to read the user's current portfolio state.
-app.get('/portfolio', async (req, res) => {
+app.get('/portfolio', requireAuth, async (req, res) => {
     try {
-        const portfolioId = 1;
+        const portfolioId = await getOrCreatePortfolioId(req.user.id);
 
         // 1. Read cash balance.
         const portfolioResult = await pool.query(
