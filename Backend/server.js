@@ -11,8 +11,10 @@ app.use(express.json());
 
 
 
-app.listen(3000, () => {
-    console.log("Server running on http://localhost:3000");
+const PORT = process.env.PORT || 3000;
+
+app.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
 });
 
 // Route to run our algorithmic backtest simulation.
@@ -282,7 +284,7 @@ app.get('/sync/:symbol', async (req, res) => {
 
 // Route which rovides frontend UI components with the 
 // live collection of tracking assets currently registered in the database cache.
-app.get('/equities', async (req, res) => {
+app.get('/api/equities', async (req, res) => {
     try {
         const activeWatchlist = await equitiesServices.get_tracked_equities();
         // Return the clean database rows directly to the caller
