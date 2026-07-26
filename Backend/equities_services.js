@@ -4,6 +4,7 @@ require('dotenv').config();
 const { createClient } = require('@supabase/supabase-js');
 const YahooFinance = require('yahoo-finance2').default; 
 const yahooFinance = new YahooFinance(); 
+const { RSI, BollingerBands, MACD } = require('technicalindicators');
 const supabase = createClient(
   process.env.VITE_SUPABASE_URL, 
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY
@@ -101,7 +102,7 @@ async function fetch_price(symbol){
         if (freshPrice) {
             await supabase
                 .from('equities')
-                .update({ 
+                .upsert({ 
                     current_price: freshPrice, 
                     updated_at: new Date().toISOString() 
                 })
@@ -141,54 +142,97 @@ async function get_tracked_equities() {
  * @param {string} symbol - Ticker symbol (e.g., 'AAPL')
  */
 async function sync_historical_data(symbol) {
+    const formattedSymbol = symbol.toUpperCase();
     try {
-        // 1. AUTOMATION STEP: Creates the parent row first if it doesn't exist yet.
-        // This completely removes the need to manually edit tables.
+        // 1. Ensure the parent stock row exists in 'equities'.
         await pool.query(`
             INSERT INTO equities (symbol, company_name, current_price)
             VALUES ($1, $2, $3)
             ON CONFLICT (symbol) DO NOTHING;
-        `, [symbol, `${symbol} Corporation`, 0.00]);
-        
-        // 1. Call Alpha Vantage Time Series Daily endpoint.
-        const url = `https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=${symbol}&apikey=${process.env.API_KEY}`;
-        console.log(`Fetching 100-day historical time series for: ${symbol}`);
-        const response = await axios.get(url);
+        `, [formattedSymbol, `${formattedSymbol} Corporation`, 0.00]);
 
-        const timeSeries = response.data["Time Series (Daily)"];
-        if (!timeSeries) throw new Error("Could not parse historical payload or rate limit hit");
+        let historicalBars = [];
 
-        // 2. Loop through every date returned by the API.
-        const dates = Object.keys(timeSeries); // Array of date strings like '2026-06-25'.
-        
-        const latestDate = dates[0]; // Captures the most recent trading day (e.g., today's or yesterday's close)
-        const latestClosePrice = parseFloat(timeSeries[latestDate]["4. close"]);
+        // 2. Attempt Alpha Vantage fetch first.
+        if (process.env.API_KEY) {
+            try {
+                const url = `https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=${formattedSymbol}&apikey=${process.env.API_KEY}`;
+                const response = await axios.get(url);
+                const timeSeries = response.data["Time Series (Daily)"];
 
-        for (let date of dates) {
-            const data = timeSeries[date];
-            
-            // Extract prices and volumes safely.
-            const open = parseFloat(data["1. open"]);
-            const high = parseFloat(data["2. high"]);
-            const low = parseFloat(data["3. low"]);
-            const close = parseFloat(data["4. close"]);
-            const volume = parseInt(data["5. volume"]);
+                if (timeSeries) {
+                    historicalBars = Object.keys(timeSeries).map(date => ({
+                        date,
+                        open: parseFloat(timeSeries[date]["1. open"]),
+                        high: parseFloat(timeSeries[date]["2. high"]),
+                        low: parseFloat(timeSeries[date]["3. low"]),
+                        close: parseFloat(timeSeries[date]["4. close"]),
+                        volume: parseInt(timeSeries[date]["5. volume"])
+                    }));
+                }
+            } catch (avErr) {
+                console.warn(`Alpha Vantage historical sync failed for ${formattedSymbol}: ${avErr.message}`);
+            }
+        }
 
-            // 3. Saves it into the Supabase daily_market_data table.
-            // If the date already exists for that stock, skip it so there is no duplicated data.
+        // 3. Fallback to Yahoo Finance if Alpha Vantage returned no data.
+        if (historicalBars.length === 0) {
+            console.log(`Falling back to Yahoo Finance historical data for ${formattedSymbol}...`);
+            const endDate = new Date();
+            const startDate = new Date();
+            startDate.setDate(endDate.getDate() - 150); // Get approximately 100+ trading days.
+
+            const yfResults = await yahooFinance.historical(formattedSymbol, {
+                period1: startDate,
+                period2: endDate,
+                interval: '1d'
+            });
+
+            if (yfResults && yfResults.length > 0) {
+                historicalBars = yfResults.map(bar => ({
+                    date: bar.date.toISOString().split('T')[0],
+                    open: bar.open || bar.close,
+                    high: bar.high || bar.close,
+                    low: bar.low || bar.close,
+                    close: bar.close,
+                    volume: bar.volume || 0
+                }));
+            }
+        }
+
+        if (historicalBars.length === 0) {
+            throw new Error(`Could not retrieve historical data for ${formattedSymbol} from any provider.`);
+        }
+
+        // 4. Save historical bars into Supabase database.
+        const latestBar = historicalBars[0];
+
+        for (let bar of historicalBars) {
             await pool.query(`
                 INSERT INTO daily_market_data (symbol, price_date, open_price, high_price, low_price, close_price, volume)
                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                 ON CONFLICT (symbol, price_date) DO NOTHING
-            `, [symbol, date, open, high, low, close, volume]);
-
-            await pool.query(`
-                UPDATE equities 
-                SET current_price = $1, updated_at = NOW(), last_updated = NOW() 
-                WHERE symbol = $2
-            `, [latestClosePrice, symbol]);
+            `, [formattedSymbol, bar.date, bar.open, bar.high, bar.low, bar.close, bar.volume]);
         }
-        console.log(`Successfully cached historical rows for: ${symbol}`);
+
+        // 5. Update current price with latest close.
+        await pool.query(`
+            UPDATE equities 
+            SET current_price = $1, updated_at = NOW(), last_updated = NOW() 
+            WHERE symbol = $2
+        `, [latestBar.close, formattedSymbol]);
+
+        // Also update Supabase equities table cache.
+        await supabase
+            .from('equities')
+            .upsert({
+                symbol: formattedSymbol,
+                company_name: `${formattedSymbol} Corporation`,
+                current_price: latestBar.close,
+                updated_at: new Date().toISOString()
+            }, { onConflict: 'symbol' });
+
+        console.log(`Successfully synced historical rows & updated equities table for: ${formattedSymbol}`);
         return true;
     } catch (err) {
         console.error(`Historical Sync Error for ${symbol}:`, err.message);
@@ -232,59 +276,130 @@ async function calculate_local_SMA(symbol, period = 20) {
 
 /**
  * READ & ANALYSE: Extracts historical stock price bars chronologically
- * and attaches rolling 20-day and 50-day SMA values to each record.
- * @param {string} symbol - Ticker symbol ('TSLA')
+ * and attaches rolling SMAs, RSI, Bollinger Bands, and MACD indicators.
+ * @param {string} symbol - Ticker symbol ('TSLA').
  * @returns {Promise<object[]>} Chronological array of daily price bars with indicator calculations.
  */
 async function get_historical_timeline_with_indicators(symbol) {
-    try {
-        // Fetch all historical rows for the symbol, ordered from OLDEST to NEWEST.
-        // Ascending order is mandatory so we can compute rolling averages forward through time.
-        const result = await pool.query(`
-            SELECT price_date, open_price, high_price, low_price, close_price, volume
-            FROM daily_market_data
-            WHERE symbol = $1
-            ORDER BY price_date ASC
-        `, [symbol]);
+  try {
+    const result = await pool.query(`
+      SELECT price_date, open_price, high_price, low_price, close_price, volume
+      FROM daily_market_data
+      WHERE symbol = $1
+      ORDER BY price_date ASC
+    `, [symbol]);
 
-        const rows = result.rows;
+    const rows = result.rows;
+    if (!rows || rows.length === 0) return [];
 
-        // Map over the timeline array to calculate rolling averages for each day.
-        const historicalTimeline = rows.map((currentRow, currentIndex) => {
-            const closePrice = parseFloat(currentRow.close_price);
+    const closePrices = rows.map(r => parseFloat(r.close_price));
 
-            // 1. Calculate 20-Day SMA for this specific historical index.
-            let sma20 = null;
-            if (currentIndex >= 19) {
-                const slice20 = rows.slice(currentIndex - 19, currentIndex + 1);
-                const sum20 = slice20.reduce((acc, row) => acc + parseFloat(row.close_price), 0);
-                sma20 = parseFloat((sum20 / 20).toFixed(4));
-            }
+    // Calculate indicator series
+    const rsiValues = RSI.calculate({ values: closePrices, period: 14 }) || [];
+    const bbValues = BollingerBands.calculate({ period: 20, stdDev: 2, values: closePrices }) || [];
+    const macdValues = MACD.calculate({
+      values: closePrices,
+      fastPeriod: 12,
+      slowPeriod: 26,
+      signalPeriod: 9,
+      SimpleMAOscillator: false,
+      SimpleMASignal: false
+    }) || [];
 
-            // 2. Calculate 50-Day SMA for this specific historical index.
-            let sma50 = null;
-            if (currentIndex >= 49) {
-                const slice50 = rows.slice(currentIndex - 49, currentIndex + 1);
-                const sum50 = slice50.reduce((acc, row) => acc + parseFloat(row.close_price), 0);
-                sma50 = parseFloat((sum50 / 50).toFixed(4));
-            }
+    return rows.map((currentRow, currentIndex) => {
+      const closePrice = parseFloat(currentRow.close_price);
 
-            // Return a unified daily market packet containing prices and technical indicators.
-            return {
-                date: currentRow.price_date.toISOString().split('T')[0],
-                close: closePrice,
-                sma20: sma20,
-                sma50: sma50
-            };
-        });
+      // 20-Day SMA
+      let sma20 = null;
+      if (currentIndex >= 19) {
+        const slice20 = rows.slice(currentIndex - 19, currentIndex + 1);
+        const sum20 = slice20.reduce((acc, r) => acc + parseFloat(r.close_price), 0);
+        sma20 = parseFloat((sum20 / 20).toFixed(4));
+      }
 
-        return historicalTimeline;
+      // 50-Day SMA
+      let sma50 = null;
+      if (currentIndex >= 49) {
+        const slice50 = rows.slice(currentIndex - 49, currentIndex + 1);
+        const sum50 = slice50.reduce((acc, r) => acc + parseFloat(r.close_price), 0);
+        sma50 = parseFloat((sum50 / 50).toFixed(4));
+      }
 
-    } catch (err) {
-        console.error(`Error computing indicator timeline for ${symbol}:`, err.message);
-        throw err;
+      // RSI (Offset is 14)
+      const rsiIdx = currentIndex - 14;
+      const rsiVal = (rsiIdx >= 0 && rsiValues[rsiIdx] !== undefined) ? rsiValues[rsiIdx] : null;
+      const rsi = rsiVal !== null ? parseFloat(Number(rsiVal).toFixed(2)) : null;
+
+      // Bollinger Bands (Offset is 19)
+      const bbIdx = currentIndex - 19;
+      const bbObj = (bbIdx >= 0 && bbValues[bbIdx]) ? bbValues[bbIdx] : null;
+      const bollinger = bbObj ? {
+        upper: parseFloat(Number(bbObj.upper).toFixed(2)),
+        middle: parseFloat(Number(bbObj.middle).toFixed(2)),
+        lower: parseFloat(Number(bbObj.lower).toFixed(2))
+      } : null;
+
+      // MACD (Offset is 25 for 26 EMA slowPeriod)
+      const macdIdx = currentIndex - 25;
+      const macdObj = (macdIdx >= 0 && macdValues[macdIdx]) ? macdValues[macdIdx] : null;
+      const macd = macdObj ? {
+        MACD: parseFloat(Number(macdObj.MACD).toFixed(4)),
+        signal: parseFloat(Number(macdObj.signal).toFixed(4)),
+        histogram: parseFloat(Number(macdObj.histogram).toFixed(4))
+      } : null;
+
+      // Safe Date parsing
+      let formattedDate = '';
+      if (currentRow.price_date) {
+        formattedDate = typeof currentRow.price_date === 'string'
+          ? currentRow.price_date.split('T')[0]
+          : new Date(currentRow.price_date).toISOString().split('T')[0];
+      }
+
+      return {
+        date: formattedDate,
+        close: closePrice,
+        sma20,
+        sma50,
+        rsi,
+        bollinger,
+        macd
+      };
+    });
+
+  } catch (err) {
+    console.error(`Error computing indicator timeline for ${symbol}:`, err);
+    throw err;
+  }
+}
+
+async function seedSP500Benchmark() {
+  try {
+    console.log('Fetching SPY historical data...');
+    
+    // Fetch historical daily data for SPY.
+    const results = await yahooFinance.historical('SPY', {
+      period1: '2022-01-01',
+      period2: new Date().toISOString().split('T')[0],
+      interval: '1d',
+    });
+
+    for (const row of results) {
+      const dateStr = row.date.toISOString().split('T')[0];
+      const closePrice = row.close;
+
+      await db.query(
+        `INSERT INTO benchmark_prices (symbol, date, close)
+         VALUES ('SPY', $1, $2)
+         ON CONFLICT (date) DO UPDATE SET close = EXCLUDED.close`,
+        [dateStr, closePrice]
+      );
     }
+    console.log(`Successfully seeded ${results.length} SPY benchmark rows!`);
+  } catch (err) {
+    console.error('Failed to seed benchmark data:', err);
+  }
 }
 
 module.exports = {get_Count,seed_initial_equities,fetch_price,get_tracked_equities,sync_historical_data,
-    calculate_local_SMA,get_historical_timeline_with_indicators};
+    calculate_local_SMA,get_historical_timeline_with_indicators,seedSP500Benchmark};
