@@ -1,6 +1,6 @@
 const { createClient } = require('@supabase/supabase-js')
 
-const supabaseUrl = process.env.DATABASE_URL
+const supabaseUrl = process.env.VITE_SUPABASE_URL
 const supabasePublishableKey = process.env.SUPABASE_PUBLISHABLE_KEY
 
 if (!supabaseUrl || !supabasePublishableKey) {
