@@ -1,7 +1,13 @@
 const pool = require("./db");
 const axios = require("axios");
 require('dotenv').config();
-
+const { createClient } = require('@supabase/supabase-js');
+const YahooFinance = require('yahoo-finance2').default; 
+const yahooFinance = new YahooFinance(); 
+const supabase = createClient(
+  process.env.VITE_SUPABASE_URL, 
+  process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY
+);
 
 /**
  * READ: Get the total number of rows in the stock list.
@@ -36,25 +42,83 @@ async function seed_initial_equities(){
 
 
 /**
- * Fetches the real-time stock price from Alpha Vantage API.
+ * 1. Checks Supabase 'equities' table for a fresh cached price (<= 5 mins old).
+ * 2. Fetches live price from Alpha Vantage API if cache is stale or missing.
+ * 3. Falls back to yahoo-finance2 if Alpha Vantage fails or exceeds rate limits.
+ * 4. Returns the last recorded price from Supabase if all external APIs fail.
+ *
+ * Automatically updates the Supabase 'equities' cache whenever fresh price data is retrieved.
  * @param {string} symbol - The stock ticker ('AAPL').
  * @returns {Promise<number|null>} The current price or null if the fetch fails.
  */
 async function fetch_price(symbol){
-    try{
-        const url = `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${symbol}&apikey=${process.env.API_KEY}`;
-        console.log("Calling URL:", url);
-        const response = await axios.get(url);
+    const formattedSymbol = symbol.toUpperCase();
+    const CACHE_TTL_MINUTES = 5;
+    try {
+        const { data: cached } = await supabase
+            .from('equities')
+            .select('current_price, updated_at')
+            .eq('symbol', formattedSymbol)
+            .single();
 
-        const price = response.data["Global Quote"]["05. price"];
+        if (cached && cached.current_price && cached.updated_at) {
+            const ageInMinutes = (new Date() - new Date(cached.updated_at)) / (1000 * 60);
+            if (ageInMinutes < CACHE_TTL_MINUTES) {
+                console.log(`Supabase Cache Hit for ${formattedSymbol}: $${cached.current_price}`);
+                return parseFloat(cached.current_price);
+            }
+        }
 
-        return parseFloat(price);
+        let freshPrice = null;
+        if (process.env.API_KEY) {
+            try {
+                const url = `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${formattedSymbol}&apikey=${process.env.API_KEY}`;
+                const response = await axios.get(url);
+                const quote = response.data["Global Quote"];
+
+                if (quote && quote["05. price"]) {
+                    freshPrice = parseFloat(quote["05. price"]);
+                    console.log(` Alpha Vantage Price for ${formattedSymbol}: $${freshPrice}`);
+                } else {
+                    console.warn(`Alpha Vantage limit hit or empty quote for ${formattedSymbol}. Falling back...`);
+                }
+            } catch (avErr) {
+                console.warn(`Alpha Vantage request failed: ${avErr.message}. Trying Yahoo Finance...`);
+            }
+        }
+        if (!freshPrice) {
+            try {
+                const yfQuote = await yahooFinance.quote(formattedSymbol); //
+                if (yfQuote && yfQuote.regularMarketPrice) { //
+                    freshPrice = parseFloat(yfQuote.regularMarketPrice); //
+                    console.log(`Yahoo Finance Price for ${formattedSymbol}: $${freshPrice}`);
+                }
+            } catch (yfErr) {
+                console.error(`Yahoo Finance Error for ${formattedSymbol}:`, yfErr.message); //
+            }
+        }
+        if (freshPrice) {
+            await supabase
+                .from('equities')
+                .update({ 
+                    current_price: freshPrice, 
+                    updated_at: new Date().toISOString() 
+                })
+                .eq('symbol', formattedSymbol);
+
+            return freshPrice;
+        }
+
+        if (cached && cached.current_price) {
+            console.warn(`All APIs failed. Returning stale price for ${formattedSymbol}`);
+            return parseFloat(cached.current_price);
+        }
+
+    } catch (err) {
+        console.error("Error in fetch_price:", err.message);
     }
-    catch(err){
-        console.error("API Fetch Error for", symbol, ":", err.message);
-        return null;
-    }
 
+    return null;
 }
 
 /**
