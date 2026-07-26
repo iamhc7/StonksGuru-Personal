@@ -74,16 +74,17 @@ async function fetch_price(symbol){
             try {
                 const url = `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${formattedSymbol}&apikey=${process.env.API_KEY}`;
                 const response = await axios.get(url);
-                const quote = response.data["Global Quote"];
+                
+                const quote = response.data?.["Global Quote"];
 
                 if (quote && quote["05. price"]) {
                     freshPrice = parseFloat(quote["05. price"]);
                     console.log(` Alpha Vantage Price for ${formattedSymbol}: $${freshPrice}`);
                 } else {
-                    console.warn(`Alpha Vantage limit hit or empty quote for ${formattedSymbol}. Falling back...`);
+                    console.warn(`Alpha Vantage limit hit or empty quote for ${formattedSymbol}.`);
                 }
             } catch (avErr) {
-                console.warn(`Alpha Vantage request failed: ${avErr.message}. Trying Yahoo Finance...`);
+                console.warn(`Alpha Vantage request failed: ${avErr.message}`);
             }
         }
         if (!freshPrice) {
