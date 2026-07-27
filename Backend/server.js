@@ -1,3 +1,4 @@
+require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const pool = require('./db');
@@ -32,17 +33,16 @@ app.listen(PORT, () => {
 
 // Route to run our algorithmic backtest simulation.
 app.get('/backtest/:symbol', async (req, res) => {
-    try {
-        const symbol = req.params.symbol.toUpperCase();
-        
-        // Run the 20/50 SMA crossover simulation starting with a mock $10,000 balance.
-        const report = await strategyServices.run_crossover_backtest(symbol, 10000);
-        
-        res.json(report);
-        
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
+  const { symbol } = req.params;
+  const strategy = req.query.strategy || 'sma_crossover'; // Default to SMA Crossover.
+
+  try {
+    const result = await strategyServices.run_backtest(symbol, strategy);
+    res.json(result);
+  } catch (err) {
+    console.error(`Backtest error for ${symbol}:`, err.message);
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // Route to purchase a particular stock requested.
@@ -318,4 +318,32 @@ app.get('/equities', async (req, res) => {
         console.error("Failed to serve frontend directory lookup:", err.message);
         return res.status(500).json({ error: err.message });
     }
+});
+
+app.get('/timeline/:symbol', async (req, res) => {
+  try {
+    const symbol = req.params.symbol.toUpperCase();
+
+    // UPDATED QUERY: Joins the stock history with benchmark_prices.
+    const query = `
+      SELECT 
+        e.date,
+        e.close,
+        e.sma20,
+        e.sma50,
+        e.rsi,
+        b.close AS sp500_close
+      FROM equity_historical e
+      LEFT JOIN benchmark_prices b ON e.date = b.date
+      WHERE e.symbol = $1
+      ORDER BY e.date ASC;
+    `;
+
+    const { rows } = await db.query(query, [symbol]);
+
+    res.json(rows);
+  } catch (error) {
+    console.error('Timeline fetch error:', error);
+    res.status(500).json({ error: 'Failed to fetch timeline data.' });
+  }
 });

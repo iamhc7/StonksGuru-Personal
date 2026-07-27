@@ -58,7 +58,9 @@ export const api = {
   timeline: (symbol) => request(`/test-timeline/${encodeURIComponent(symbol)}`),
 
   // Strategy backtest
-  backtest: (symbol) => request(`/backtest/${encodeURIComponent(symbol)}`),
+  backtest: (symbol, strategy = 'sma_crossover') =>
+    request(`/backtest/${encodeURIComponent(symbol)}?strategy=${encodeURIComponent(strategy)}`),
+
 
   // Raw request helper for the debug panel
   raw: (path) => request(path),
