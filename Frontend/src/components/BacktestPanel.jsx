@@ -172,6 +172,18 @@ export default function BacktestPanel() {
     setIndicators((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const handleStrategyChange = (strategy) => {
+    setSelectedStrategy(strategy);
+
+    setIndicators((prev) => ({
+      ...prev,
+      sma: strategy === 'sma_crossover',
+      bollinger: strategy === 'bollinger_breakout',
+      rsi: strategy === 'rsi_oscillator',
+      macd: strategy === 'macd_momentum',
+    }));
+  };
+
 useEffect(() => {
     async function loadLiveTickers() {
       try {
@@ -251,7 +263,7 @@ async function run() {
         <div className="min-w-[220px]">
           <select
             value={selectedStrategy}
-            onChange={(e) => setSelectedStrategy(e.target.value)}
+            onChange={(e) => handleStrategyChange(e.target.value)}
             className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-semibold text-emerald-400 outline-none focus:border-emerald-500"
           >
             {Object.entries(STRATEGIES).map(([key, config]) => (
