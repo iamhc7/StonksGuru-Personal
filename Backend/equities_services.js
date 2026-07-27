@@ -6,8 +6,8 @@ const YahooFinance = require('yahoo-finance2').default;
 const yahooFinance = new YahooFinance(); 
 const { RSI, BollingerBands, MACD } = require('technicalindicators');
 const supabase = createClient(
-  process.env.VITE_SUPABASE_URL, 
-  process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY
+  process.env.SUPABASE_URL, 
+  process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY
 );
 
 /**
